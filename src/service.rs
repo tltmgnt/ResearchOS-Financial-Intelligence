@@ -53,25 +53,39 @@ pub fn import_csv(input: &str) -> Result<Vec<Transaction>, ServiceError> {
 }
 
 pub fn analyze(transactions: &[Transaction]) -> Value {
-    let income: Decimal = transactions.iter().filter(|t| t.amount > Decimal::ZERO).map(|t| t.amount).sum();
-    let expenses: Decimal = transactions.iter().filter(|t| t.amount < Decimal::ZERO).map(|t| -t.amount).sum();
-    let net = income - expenses;
-    let mut categories: BTreeMap<String, Decimal> = BTreeMap::new();
-    for tx in transactions.iter().filter(|t| t.amount < Decimal::ZERO) {
-        *categories.entry(tx.category.clone()).or_insert(Decimal::ZERO) += -tx.amount;
+    // Never add amounts denominated in different currencies.
+    let mut ledgers: BTreeMap<String, (Decimal, Decimal, BTreeMap<String, Decimal>)> = BTreeMap::new();
+    for tx in transactions {
+        let entry = ledgers.entry(tx.currency.to_uppercase()).or_insert((Decimal::ZERO, Decimal::ZERO, BTreeMap::new()));
+        if tx.amount > Decimal::ZERO { entry.0 += tx.amount; }
+        if tx.amount < Decimal::ZERO {
+            entry.1 += -tx.amount;
+            *entry.2.entry(tx.category.clone()).or_insert(Decimal::ZERO) += -tx.amount;
+        }
     }
-    let category_spend: Vec<Value> = categories.into_iter().map(|(category, amount)| json!({"category":category,"spend":amount})).collect();
+    let by_currency: Vec<Value> = ledgers.iter().map(|(currency, (income, expenses, categories))| {
+        let net = *income - *expenses;
+        let category_spend: Vec<Value> = categories.iter().map(|(category, amount)| json!({"category":category,"spend":amount})).collect();
+        json!({"currency":currency,"income":income,"expenses":expenses,"net":net,"savings_rate":if *income > Decimal::ZERO { json!((net / *income) * Decimal::from(100)) } else { Value::Null },"category_spend":category_spend})
+    }).collect();
+    let single = if ledgers.len() == 1 { ledgers.iter().next() } else { None };
+    let (income, expenses, net, savings_rate, category_spend) = match single {
+        Some((_, (i, e, categories))) => {
+            let net = *i - *e;
+            let rate = if *i > Decimal::ZERO { json!((net / *i) * Decimal::from(100)) } else { Value::Null };
+            let cats: Vec<Value> = categories.iter().map(|(c, a)| json!({"category":c,"spend":a})).collect();
+            (json!(i), json!(e), json!(net), rate, json!(cats))
+        },
+        None => (Value::Null, Value::Null, Value::Null, Value::Null, json!([]))
+    };
     let evidence_id = Uuid::new_v4();
     json!({
         "transaction_count": transactions.len(),
-        "currency": "USD",
-        "income": income,
-        "expenses": expenses,
-        "net": net,
-        "savings_rate": if income > Decimal::ZERO { json!((net / income) * Decimal::from(100)) } else { Value::Null },
-        "category_spend": category_spend,
+        "currency": if ledgers.len() == 1 { ledgers.keys().next().cloned().unwrap_or_default() } else if ledgers.is_empty() { "USD".into() } else { "MULTI".into() },
+        "income": income, "expenses": expenses, "net": net, "savings_rate": savings_rate,
+        "category_spend": category_spend, "totals_by_currency": by_currency,
         "analysis": {
-            "tga_omega": {"status":"computed","gap":"income_minus_expenses","value":net,"interpretation":"Positive net indicates recorded inflows exceed recorded outflows in this imported dataset."},
+            "tga_omega": {"status":"computed","gap":"income_minus_expenses","value":net,"interpretation": if ledgers.len() <= 1 { "Positive net indicates recorded inflows exceed recorded outflows in this imported dataset." } else { "Multiple currencies detected. Totals are separated by currency; no cross-currency sum is calculated." }},
             "dti_omega": {"status":"computed","temporal_coverage_days": transaction_span(transactions)},
             "hedgeops_omega": {"status":"baseline","note":"Risk scoring requires verified balances, liabilities, and income continuity data."},
             "tect_omega": {"state":"SUPPORTED_FOR_ARITHMETIC_ONLY","scope":"Derived only from supplied transaction records; not an individualized financial recommendation."}
@@ -91,10 +105,8 @@ pub fn run_scenario(req: ScenarioRequest) -> Result<Value, ServiceError> {
     let improved = req.monthly_income - (req.monthly_expenses - req.monthly_expense_reduction);
     let cumulative = improved * Decimal::from(req.months);
     Ok(json!({
-        "baseline_monthly_net":baseline,
-        "scenario_monthly_net":improved,
-        "monthly_improvement":req.monthly_expense_reduction,
-        "months":req.months,
+        "baseline_monthly_net":baseline,"scenario_monthly_net":improved,
+        "monthly_improvement":req.monthly_expense_reduction,"months":req.months,
         "projected_cumulative_net":cumulative,
         "assumptions":["Income and expenses remain constant each month.","Expense reduction is achieved immediately and maintained.","Taxes, interest, inflation, fees, and behavioral effects are excluded."],
         "tect_state":"PROPOSED_SCENARIO_NOT_A_FORECAST"
@@ -114,6 +126,15 @@ mod tests {
         assert_eq!(result["income"], "3000");
         assert_eq!(result["expenses"], "1200");
         assert_eq!(result["net"], "1800");
+    }
+    #[test] fn mixed_currencies_are_not_added_together() {
+        let mut tx = Transaction { id:Uuid::new_v4(), posted_at:NaiveDate::from_ymd_opt(2025,1,1).unwrap(), merchant:"Salary".into(), category:"Income".into(), amount:Decimal::from(100), currency:"USD".into(), source:"test".into() };
+        let mut tx2 = tx.clone(); tx2.id=Uuid::new_v4(); tx2.currency="EUR".into(); tx2.amount=Decimal::from(90);
+        tx.merchant="USD salary".into();
+        let result=analyze(&[tx,tx2]);
+        assert_eq!(result["currency"], "MULTI");
+        assert!(result["net"].is_null());
+        assert_eq!(result["totals_by_currency"].as_array().unwrap().len(), 2);
     }
     #[test] fn scenario_rejects_reduction_above_expenses() {
         let req = ScenarioRequest { monthly_income:Decimal::from(3000), monthly_expenses:Decimal::from(1000), monthly_expense_reduction:Decimal::from(1500), months:12 };
