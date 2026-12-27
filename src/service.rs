@@ -78,12 +78,28 @@ pub fn analyze(transactions: &[Transaction]) -> Value {
         },
         None => (Value::Null, Value::Null, Value::Null, Value::Null, json!([]))
     };
+    let mut recurring: BTreeMap<(String, String), (usize, Decimal, BTreeMap<String, bool>)> = BTreeMap::new();
+    for tx in transactions.iter().filter(|t| t.amount < Decimal::ZERO) {
+        let key = (tx.currency.to_uppercase(), tx.merchant.trim().to_lowercase());
+        let month = tx.posted_at.format("%Y-%m").to_string();
+        let entry = recurring.entry(key).or_insert((0, Decimal::ZERO, BTreeMap::new()));
+        entry.0 += 1;
+        entry.1 += -tx.amount;
+        entry.2.insert(month, true);
+    }
+    let recurring_candidates: Vec<Value> = recurring.into_iter()
+        .filter(|(_, (count, _, months))| *count >= 2 && months.len() >= 2)
+        .map(|((currency, merchant), (count, total, months))| json!({
+            "merchant":merchant,"currency":currency,"occurrences":count,
+            "distinct_months":months.len(),"average_amount":total / Decimal::from(count),
+            "classification":"possible_monthly_recurring","confidence":"candidate_only"
+        })).collect();
     let evidence_id = Uuid::new_v4();
     json!({
         "transaction_count": transactions.len(),
         "currency": if ledgers.len() == 1 { ledgers.keys().next().cloned().unwrap_or_default() } else if ledgers.is_empty() { "USD".into() } else { "MULTI".into() },
         "income": income, "expenses": expenses, "net": net, "savings_rate": savings_rate,
-        "category_spend": category_spend, "totals_by_currency": by_currency,
+        "category_spend": category_spend, "totals_by_currency": by_currency, "recurring_candidates": recurring_candidates,
         "analysis": {
             "tga_omega": {"status":"computed","gap":"income_minus_expenses","value":net,"interpretation": if ledgers.len() <= 1 { "Positive net indicates recorded inflows exceed recorded outflows in this imported dataset." } else { "Multiple currencies detected. Totals are separated by currency; no cross-currency sum is calculated." }},
             "dti_omega": {"status":"computed","temporal_coverage_days": transaction_span(transactions)},
