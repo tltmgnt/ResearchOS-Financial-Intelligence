@@ -30,3 +30,8 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 footer { padding: 24px 4px; text-align: center; }
 @media (max-width: 720px) { .grid { grid-template-columns: repeat(2, 1fr); } .shell { padding: 28px 16px; } .metric { padding: 15px; } .metric strong { font-size: 21px; } }
 @media (max-width: 420px) { .engine-list div { grid-template-columns: 1fr; gap: 5px; } }
+
+.recurring { margin-top: 18px; padding: 14px; border: 1px solid #34465f; border-radius: 10px; background: #0d1929; }
+.recurring h3 { margin: 0 0 8px; font-size: 15px; }
+.recurring p { margin: 7px 0; color: #b5c1d2; font-size: 13px; }
+.recurring small { margin-left: 6px; color: #e7c17b; }
