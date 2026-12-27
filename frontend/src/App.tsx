@@ -4,7 +4,7 @@ type Summary = {
   transaction_count: number; income: string; expenses: string; net: string;
   savings_rate: string | null; category_spend: { category: string; spend: string }[];
   analysis: { tga_omega: { status: string; interpretation: string }; dti_omega: { temporal_coverage_days: number }; tect_omega: { state: string; scope: string } };
-  evidence: { id: string; method: string; input_records: number; reproducible: boolean };
+  recurring_candidates: { merchant: string; currency: string; occurrences: number; distinct_months: number; average_amount: string; classification: string; confidence: string }[];\n  evidence: { id: string; method: string; input_records: number; reproducible: boolean };
 };
 const API = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8080";
 const money = (value?: string | null) => value == null ? "—" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(Number(value));
@@ -51,6 +51,7 @@ export default function App() {
         <div><b>HedgeOps-Ω</b><span>Risk scoring withheld until verified balances, liabilities and income continuity are available.</span></div>
         <div><b>TECT-Ω</b><span>{summary?.analysis.tect_omega.scope ?? "Evidence scope will appear after analysis."}</span></div>
       </div>
+      {summary && summary.recurring_candidates.length > 0 && <div className="recurring"><h3>Possible recurring expenses</h3>{summary.recurring_candidates.map(item => <p key={item.currency + item.merchant}><b>{item.merchant}</b> · {item.currency} {money(item.average_amount)} average · seen in {item.distinct_months} months <small>Candidate only</small></p>)}</div>}
       {summary && <p className="evidence">Evidence: {summary.evidence.method} · {summary.evidence.input_records} records · {summary.evidence.id}</p>}
     </section>
     <footer>Prototype only · No bank connection · No individualized financial advice · Data clears when the API restarts.</footer>
