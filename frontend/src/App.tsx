@@ -4,7 +4,8 @@ type Summary = {
   transaction_count: number; income: string; expenses: string; net: string;
   savings_rate: string | null; category_spend: { category: string; spend: string }[];
   analysis: { tga_omega: { status: string; interpretation: string }; dti_omega: { temporal_coverage_days: number }; tect_omega: { state: string; scope: string } };
-  recurring_candidates: { merchant: string; currency: string; occurrences: number; distinct_months: number; average_amount: string; classification: string; confidence: string }[];\n  evidence: { id: string; method: string; input_records: number; reproducible: boolean };
+  recurring_candidates: { merchant: string; currency: string; occurrences: number; distinct_months: number; average_amount: string; classification: string; confidence: string }[];
+  evidence: { id: string; method: string; input_records: number; reproducible: boolean };
 };
 const API = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8080";
 const money = (value?: string | null) => value == null ? "—" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(Number(value));
