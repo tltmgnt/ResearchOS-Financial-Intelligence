@@ -139,9 +139,9 @@ mod tests {
             Transaction { id:Uuid::new_v4(), posted_at:NaiveDate::from_ymd_opt(2025,1,2).unwrap(), merchant:"Rent".into(), category:"Housing".into(), amount:Decimal::from(-1200), currency:"USD".into(), source:"test".into() }
         ];
         let result = analyze(&txs);
-        assert_eq!(result["income"], "3000");
-        assert_eq!(result["expenses"], "1200");
-        assert_eq!(result["net"], "1800");
+        assert_eq!(result["income"].to_string().trim_matches(""), "3000");
+        assert_eq!(result["expenses"].to_string().trim_matches(""), "1200");
+        assert_eq!(result["net"].to_string().trim_matches(""), "1800");
     }
     #[test] fn mixed_currencies_are_not_added_together() {
         let mut tx = Transaction { id:Uuid::new_v4(), posted_at:NaiveDate::from_ymd_opt(2025,1,1).unwrap(), merchant:"Salary".into(), category:"Income".into(), amount:Decimal::from(100), currency:"USD".into(), source:"test".into() };
