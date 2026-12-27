@@ -23,6 +23,14 @@ type Scenario = { income_cents: number; expenses_cents: number; net_cents: numbe
 const money = (cents: number) => (cents / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
 
+function parseCents(value: string): number | undefined {
+  const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(value);
+  if (!match) return undefined;
+  const cents = Number(match[2]) * 100 + Number((match[3] ?? "").padEnd(2, "0"));
+  if (!Number.isSafeInteger(cents) || cents > 10_000_000_000) return undefined;
+  return match[1] ? -cents : cents;
+}
+
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
   if (!response.ok) throw new Error(await response.text() || `HTTP ${response.status}`);
@@ -34,6 +42,7 @@ export default function App() {
   const [imports, setImports] = useState<Import[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [opening, setOpening] = useState("0");
+  const [openingCents, setOpeningCents] = useState(0);
   const [incomeChange, setIncomeChange] = useState("0");
   const [expenseChange, setExpenseChange] = useState("0");
   const [scenario, setScenario] = useState<Scenario>();
@@ -64,7 +73,7 @@ export default function App() {
     try {
       await api<Import>("/api/imports", { method: "POST", headers: { "Content-Type": "text/csv" }, body: file });
       form.reset();
-      await refresh(Number(opening) * 100);
+      await refresh(openingCents);
       setMessage("Import saved with its evidence hash.");
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
@@ -72,11 +81,11 @@ export default function App() {
 
   async function updateOpening(event: FormEvent) {
     event.preventDefault(); setError("");
-    const cents = Number(opening) * 100;
-    if (!Number.isSafeInteger(cents) || Math.abs(cents) > 10_000_000_000) {
+    const cents = parseCents(opening);
+    if (cents === undefined) {
       setError("Enter an opening balance with at most two decimal places."); return;
     }
-    try { await refresh(cents); } catch (e) { setError((e as Error).message); }
+    try { await refresh(cents); setOpeningCents(cents); } catch (e) { setError((e as Error).message); }
   }
 
   async function runScenario(event: FormEvent) {

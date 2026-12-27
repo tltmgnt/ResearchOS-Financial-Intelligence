@@ -1,0 +1,68 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: researchos
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: researchos
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U researchos -d researchos"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Rust format, lint and tests
+        run: |
+          cargo fmt --manifest-path backend/Cargo.toml -- --check
+          cargo clippy --manifest-path backend/Cargo.toml --locked -- -D warnings
+          cargo test --manifest-path backend/Cargo.toml --locked
+          cargo build --manifest-path backend/Cargo.toml --locked
+      - name: API integration
+        env:
+          DB_TEST_PASS: test-only
+        run: |
+          DATABASE_URL="postgres://researchos:${DB_TEST_PASS}@127.0.0.1:5432/researchos" backend/target/debug/researchos_backend &
+          pid=$!
+          trap 'kill "$pid"' EXIT
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:3000/api/health && break || sleep 1; done
+          python3 backend/tests/api_test.py
+      - name: Frontend build
+        run: |
+          npm ci --prefix frontend
+          npm run build --prefix frontend
+      - name: Development proxy
+        env:
+          DB_TEST_PASS: test-only
+        run: |
+          DATABASE_URL="postgres://researchos:${DB_TEST_PASS}@127.0.0.1:5432/researchos" backend/target/debug/researchos_backend &
+          backend_pid=$!
+          npm run dev --prefix frontend &
+          frontend_pid=$!
+          trap 'kill "$frontend_pid" "$backend_pid" || true' EXIT
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:5173/api/health && break || sleep 1; done
+          curl -fsS -H 'Origin: http://127.0.0.1:5173' -H 'Content-Type: application/json' \
+            --data '{"income_change_percent":10,"expense_change_percent":-50}' http://127.0.0.1:5173/api/scenario
+      - name: Lean proofs
+        run: |
+          curl -fsSL https://github.com/leanprover/lean4/releases/download/v4.19.0/lean-4.19.0-linux.tar.zst | tar --zstd -x -C /tmp
+          /tmp/lean-4.19.0-linux/bin/lean formal/ResearchOS.lean
+      - name: Container builds
+        env:
+          POSTGRES_PASSWORD: testonlypassword
+        run: docker compose build
